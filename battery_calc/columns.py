@@ -199,6 +199,8 @@ GLOSSARY = {
     # ------------------------------------------------------------ objective 3
     "price_eur": "Purchase price used for this row (€).",
     "payback_years": "Years until the savings equal the purchase price ('never' = not within the battery's life).",
+    "payback_if_kept_years": "Payback time if the battery were kept running after its life (at end-of-life capacity); "
+                             "the same as payback_years when that is within its life.",
     "payback_min": "Fastest payback over the individual price years.",
     "payback_max": "Slowest payback over the individual price years.",
     "npv_eur": "Net present value: savings over the battery's life discounted at 3% per year, minus the price. "

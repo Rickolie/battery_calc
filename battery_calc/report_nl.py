@@ -50,6 +50,33 @@ def num(v, d=0) -> str:
     return s.replace(",", "§").replace(".", ",").replace("§", ".")
 
 
+def _pb(x):
+    """(payback years, payback if kept running) from a payback row (or a bare number)."""
+    if isinstance(x, (int, float)):
+        return float(x), np.nan
+    return float(x["payback_years"]), float(x.get("payback_if_kept_years", np.nan))
+
+
+def jr(x) -> str:
+    """A payback time: '7,7 jaar', or 'nooit (13 jaar)' when it does not pay back within the
+    battery's life (the brackets: when it would if kept running; 'nooit (> 50 jaar)' if not)."""
+    v, ext = _pb(x)
+    if math.isnan(v):
+        return "–"
+    if not math.isinf(v):
+        return f"{num(v, 1)} jaar"
+    return f"nooit ({num(ext, 0)} jaar)" if np.isfinite(ext) else "nooit (> 50 jaar)"
+
+
+def terug(x) -> str:
+    """'terugverdiend in 7,7 jaar', or 'niet terugverdiend binnen de levensduur (pas na 13 jaar)'."""
+    v, ext = _pb(x)
+    if math.isinf(v):
+        return ("niet terugverdiend binnen de levensduur" +
+                (f" (pas na {num(ext, 0)} jaar)" if np.isfinite(ext) else ""))
+    return f"terugverdiend in {jr(v)}"
+
+
 def eur(v, d=0) -> str:
     return "–" if v is None or (isinstance(v, float) and math.isnan(v)) else ("€ " + num(v, d))
 
@@ -139,19 +166,36 @@ SMART_UITLEG = ("Slimme sturing (alleen op een dynamisch contract) = elke middag
                 "te schakelen bij negatieve prijzen.")
 
 
+def inflatie_uitleg(an) -> str:
+    a = an.cfg.get("analysis", {})
+    i = float(a.get("price_inflation", 0) or 0)
+    if not i:
+        return "Terugverdientijd met de stroomprijzen van nu, zonder inflatie."
+    return (f"Inflatie: de stroomprijzen, en dus de besparing van de batterij, stijgen na "
+            f"{a.get('price_base_year', 2026)} met {num(i * 100, 0)}% per jaar. De jaarkosten in de tabellen zijn op "
+            "het prijsniveau van nu; de terugverdientijd en netto contante waarde rekenen met de stijging.")
+
+
+def afschrijving(x, b) -> float:
+    """The battery price spread evenly over its life (€ per year)."""
+    return float(x.price_eur) / max(float(b.warranty_years or 10), 1.0)
+
+
 def advies(an, roles, role_name, comp, focus, N) -> str:
     sizes = [(f["b"], f["cls"]) for f in focus]
     rows, cands = [], []
     for k, c in roles:
         base = an.cost27(c)
-        cands.append((base, k, c, None, None))
+        cands.append((base, base, k, c, None, None))
         r = [role_name[k] + f" ({contract_nl(c.label)})", eur(base)]
         for b, _ in sizes:
             x = comp[(comp._bid == b.id) & (comp._role == k)]
             v = float(x.yearly_cost_with_battery_2027.iloc[0]) if len(x) else np.nan
             r.append(eur(v))
-            if not np.isnan(v):
-                cands.append((v, k, c, b, x.iloc[0]))
+            if not np.isnan(v) and np.isfinite(x.payback_years.iloc[0]):   # only batteries that pay back
+                # ranked on yearly cost + the battery price spread over its life, so the
+                # investment counts (a battery that saves €60 a year is not "cheapest")
+                cands.append((v + afschrijving(x.iloc[0], b), v, k, c, b, x.iloc[0]))
         rows.append(r)
     best = min(cands, key=lambda z: z[0])
     head = ["Contract", "Zonder batterij"] + [f"Met {num(b.nominal_kwh, 2)} kWh" for b, _ in sizes]
@@ -161,7 +205,8 @@ def advies(an, roles, role_name, comp, focus, N) -> str:
     if an.current is not None:
         cc = comp[comp._role == "current"].sort_values("yearly_cost_with_battery_2027")
         cur_best = cc.iloc[0] if len(cc) else None
-    v, k, c, b, x = best
+    tot, v, k, c, b, x = best
+    nobat = min((z for z in cands if z[4] is None), key=lambda z: z[0])
     items = []
     if keep is not None and now is not None:
         items.append(f"<b>Als u niets verandert</b> kost stroom u vanaf 2027 ongeveer <b>{eur(keep)} per jaar</b> "
@@ -173,16 +218,21 @@ def advies(an, roles, role_name, comp, focus, N) -> str:
     else:
         items.append(f"<b>Goedkoopst:</b> {esc(contract_nl(c.label))} met de {esc(b.name)} (€ {num(x.price_eur)})"
                      f"{' en slimme sturing' if k == 'smart' else ''}: "
-                     f"ongeveer <b>{eur(v)} per jaar</b>, de batterij is terugverdiend in {num(x.payback_years, 1)} jaar.")
+                     f"ongeveer <b>{eur(v)} per jaar</b> plus {eur(tot - v)} afschrijving van de batterij "
+                     f"({eur(tot)} samen); de batterij is {terug(x)}.")
+        items.append(f"<b>Zonder batterij</b> is {esc(contract_nl(nobat[3].label))} het goedkoopst: ongeveer "
+                     f"{eur(nobat[0])} per jaar, zonder investering.")
     if cur_best is not None:
         items.append(f"<b>Wilt u uw huidige contract houden?</b> Dan bespaart de {esc(cur_best.battery)} het meest: "
-                     f"{eur(cur_best.saving_eur_year_2027)} per jaar, terugverdiend in "
-                     f"{num(cur_best.payback_years, 1)} jaar; u betaalt dan ongeveer "
+                     f"{eur(cur_best.saving_eur_year_2027)} per jaar, {terug(cur_best)}; "
+                     f"u betaalt dan ongeveer "
                      f"{eur(cur_best.yearly_cost_with_battery_2027)} per jaar.")
     items.append("Alle bedragen: jaarkosten vanaf 2027 inclusief btw, netbeheer en vermindering energiebelasting, "
                  "zonder eenmalige welkomstbonus. De batterij werkt met de <b>standaardinstelling van de "
                  "batterij-app (zelfverbruik)</b>; op het dynamische contract staat ook <b>slimme sturing</b> als "
-                 "extra optie (zie hoofdstuk 6).")
+                 "extra optie (zie hoofdstuk 6). Het advies vergelijkt jaarkosten plus afschrijving (batterijprijs "
+                 "gedeeld door de levensduur) en telt een batterij alleen mee als ze zich binnen haar levensduur "
+                 "terugverdient.")
     spec = {"kind": "bars", "unit": "€", "yLabel": "€ per jaar",
             "title": "Jaarkosten vanaf 2027 per contract, met en zonder batterij",
             "subtitle": "Lager is beter. Batterij met de standaardinstelling (zelfverbruik), op dynamisch ook met "
@@ -201,12 +251,16 @@ def advies(an, roles, role_name, comp, focus, N) -> str:
                    *([N["contract_source"]] if N.get("contract_source") else []),
                    "Dynamische contracten zijn doorgerekend met de werkelijke uurprijzen van 2023–2025 op uw "
                    "verbruik; vaste contracten met hun vaste tarieven.",
+                   inflatie_uitleg(an),
                    "Standaardinstelling = de batterij laadt met zonnestroom die u anders teruglevert en ontlaadt "
                    "als u stroom afneemt.",
                    SMART_UITLEG,
-                   f"Batterijprijzen van vandaag (Black Friday): {', '.join(f'{esc(b.name)} € {num(an.battery_price(b))}' for b, _ in sizes)}."]))
-    finding = (f"Goedkoopst vanaf 2027: {contract_nl(c.label)}" + (f" met {b.name}" if b is not None else "")
-               + f", ongeveer {eur(v)} per jaar.")
+                   f"Batterijprijzen van vandaag (Black Friday): {', '.join(f'{esc(b.name)} € {num(an.battery_price(b))}' for b, _ in sizes)}"
+                   + (f", inclusief {eur(xi)} voor {esc(an.cfg['battery_defaults'].get('extra_install_label') or 'installatie')}."
+                      if (xi := float(an.cfg.get('battery_defaults', {}).get('extra_install_eur') or 0)) else ".")]))
+    finding = (f"Goedkoopst vanaf 2027: {contract_nl(c.label)}"
+               + (f" met {b.name}{' en slimme sturing' if k == 'smart' else ''}, ongeveer {eur(tot)} per jaar "
+                  f"inclusief afschrijving." if b is not None else f" zonder batterij, ongeveer {eur(v)} per jaar."))
     return section(None, "Advies", finding, bullets(items) + chart(spec), details)
 
 
@@ -350,6 +404,12 @@ def batterijen(an, T, focus, N) -> str:
                     [f"Per grootteklasse ({', '.join(lab for lab, *_ in an.size_classes())}) de "
                      "batterij met de snelste terugverdientijd uit de vergelijking.",
                      "Prijzen van vandaag, inclusief Black Friday-aanbiedingen waar bekend."]))
+    d = an.cfg.get("battery_defaults", {})
+    extra = float(d.get("extra_install_eur") or 0)
+    if extra:
+        what = d.get("extra_install_label") or "installatie"
+        body += bullets([f"<b>Alle prijzen inclusief {eur(extra)} voor {esc(what)}</b> (eenmalig): die kosten "
+                         "zitten ook in de terugverdientijd en de jaarkosten met batterij."])
     life = [f"{esc(f['b'].name)}: rendement {num(f['b'].rte * 100)}%, sluimerverbruik {num(f['b'].standby_w)} W, "
             f"levensduur {num(f['b'].warranty_years)} jaar of {num(f['b'].cycle_life)} cycli, daarna "
             f"{num(f['b'].eol_capacity * 100)}% capaciteit" for f in focus]
@@ -373,7 +433,7 @@ def terugverdientijd(an, roles, role_name, comp, focus, N) -> str:
                 continue
             x = x.iloc[0]
             vals.append(round(float(x.payback_years), 1) if np.isfinite(x.payback_years) else None)
-            rows.append([role_name[k], b.name, eur(x.saving_eur_year_2027), num(x.payback_years, 1) + " jaar",
+            rows.append([role_name[k], b.name, eur(x.saving_eur_year_2027), jr(x),
                          eur(x.yearly_cost_with_battery_2027), eur(x.npv_eur)])
         pay_series.append({"label": f"{role_name[k]} ({contract_nl(c.label)})", "color": CONTRACT_COLORS[k],
                            "values": vals})
@@ -389,7 +449,7 @@ def terugverdientijd(an, roles, role_name, comp, focus, N) -> str:
         a = comp[comp._role == "current"].sort_values("payback_years").iloc[0]
         bdy = comp[comp._role == "dynamic"].sort_values("yearly_cost_with_battery_2027").iloc[0]
         txt = [f"<b>{esc(role_name['current'])}:</b> de {esc(a.battery)} bespaart {eur(a.saving_eur_year_2027)} per jaar en "
-               f"is terugverdiend in <b>{num(a.payback_years, 1)} jaar</b>.",
+               f"is <b>{terug(a)}</b>.",
                f"<b>Dynamisch contract:</b> de batterij bespaart daar minder (teruggeleverde stroom is midden op de dag "
                f"weinig waard, maar uw afname ook goedkoper), maar uw totale kosten zijn lager: met de "
                f"{esc(bdy.battery)} ongeveer <b>{eur(bdy.yearly_cost_with_battery_2027)} per jaar</b>.",
@@ -400,6 +460,9 @@ def terugverdientijd(an, roles, role_name, comp, focus, N) -> str:
                             "Netto contante waarde"]) +
                bullets(["Terugverdientijd vanaf aankoop op 2 oktober 2026: 2026 met salderen, 2027–2029 zonder "
                         "salderen, daarna de regels vanaf 2030; de capaciteit loopt terug met het gebruik.",
+                        "Nooit = niet terugverdiend binnen de levensduur van de batterij; tussen haakjes na hoeveel "
+                        "jaar wel, als ze daarna blijft werken (met de capaciteit aan het eind van haar levensduur).",
+                        inflatie_uitleg(an),
                         "Netto contante waarde: alle besparingen over de levensduur, verdisconteerd met 3% per jaar, "
                         "min de prijs. Positief = de batterij levert meer op dan ze kost.",
                         "Standaardinstelling: zelfverbruik (laden met zonnestroom die u anders teruglevert, ontladen als "
@@ -410,7 +473,7 @@ def terugverdientijd(an, roles, role_name, comp, focus, N) -> str:
     best_sm = " en slimme sturing" if best["_role"] == "smart" else ""
     return section(6, "Terugverdientijd van de batterij",
                    f"Snelst terugverdiend: {fast.battery} op {contract_nl(fast.contract)}{fast_sm} "
-                   f"({num(fast.payback_years, 1)} jaar); "
+                   f"({jr(fast)}); "
                    f"laagste jaarkosten: {contract_nl(best.contract)} met de {best.battery}{best_sm} "
                    f"({eur(best.yearly_cost_with_battery_2027)} per jaar).", body, details)
 
@@ -425,8 +488,8 @@ def smart_bullet(comp, role_name, N=None) -> list[str]:
         if len(x):
             x = x.iloc[0]
             parts.append(f"{esc(r.battery.replace(N.get('battery_prefix', '@@'), ''))}: {eur(r.saving_eur_year_2027)} in plaats "
-                         f"van {eur(x.saving_eur_year_2027)} per jaar, terugverdiend in {num(r.payback_years, 1)} "
-                         f"in plaats van {num(x.payback_years, 1)} jaar")
+                         f"van {eur(x.saving_eur_year_2027)} per jaar, terugverdientijd {jr(r)} "
+                         f"in plaats van {jr(x)}")
     if not parts:
         return []
     return [f"<b>{esc(role_name['smart'])}:</b> de batterij bespaart meer omdat ze ook in de winter wordt gebruikt "

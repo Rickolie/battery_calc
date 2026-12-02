@@ -23,7 +23,8 @@ def wear_cost(b: Battery, price: float, cycles_per_year: float, residual: float 
     life, limit = lifetime_kwh(b, cycles_per_year, calendar_years)
     if not life or math.isinf(life):
         return 0.0, life, limit
-    return max(price - residual, 0.0) / life, life, limit
+    # A one-off installation cost (fuse box) is paid once, not used up per cycle: no wear.
+    return max(price - residual - getattr(b, "install_eur", 0.0), 0.0) / life, life, limit
 
 
 def breakeven(charge_price: float, rte: float, wear: float) -> float:
