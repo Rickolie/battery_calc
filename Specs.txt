@@ -725,3 +725,11 @@ The CLI has the same options: `--batteries`, `--battery`, `--kiln-hours`, `--kil
   - Dutch pages: payback that is never reached reads "nooit" / "niet terugverdiend binnen de
     levensduur". The advice ranks options on yearly cost + battery price ÷ life (depreciation),
     only counts batteries that pay back, and always names the cheapest option without a battery.
+
+11.29 2% electricity price inflation; payback beyond the battery's life
+  - analysis.price_inflation (0.02) from price_base_year (2026): every future saving is scaled
+    by (1 + i)^(year − 2026) – battery payback/NPV/cumulative paths, earnings per year, solar
+    and extension paths. Yearly-cost tables stay at today's price level.
+  - payback() also returns payback_ext: the payback time if the battery kept running after its
+    life at end-of-life capacity (up to 50 years) → column payback_if_kept_years.
+  - Dutch pages show "nooit (13 jaar)" (or "nooit (> 50 jaar)") and explain both in the details.
