@@ -46,6 +46,7 @@ class Battery:
     price_nl_lowest_date: str = ""
     price_de: float | None = None
     extra_hardware: float = 0.0
+    install_eur: float = 0.0                 # one-off installation (e.g. fuse box) in extra_hardware: not wear
     source: str = ""
     retrieved_at: str = ""
     verified: bool = False

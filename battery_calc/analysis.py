@@ -568,6 +568,12 @@ class Analysis:
         sec = Section("batteries", "5. Battery options")
         src = self.inp.batteries_csv or self.path("batteries_file")
         bats = load_batteries(src, self.cfg.get("battery_defaults", {})) if src else []
+        # A one-off installation cost that comes with any battery (e.g. a fuse box upgrade):
+        # added to every price, so payback, NPV and yearly cost all include it.
+        extra = float(self.cfg.get("battery_defaults", {}).get("extra_install_eur") or 0.0)
+        for b in bats:
+            b.extra_hardware += extra
+            b.install_eur += extra
         bset = self.opts.battery_set if self.opts.battery_set is not None else self.cfg.get("battery_set", "all")
         if isinstance(bset, str) and bset != "all":
             bset = [x.strip() for x in bset.split(",") if x.strip()]

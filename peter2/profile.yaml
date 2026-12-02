@@ -1,0 +1,66 @@
+# Peter, variant with a fuse box (meterkast) upgrade of €1,350 on top of every battery price
+# (tools/precompute.py --profile peter2/profile.yaml -> /peter2/, not linked from the main page).
+# Everything else is the same as peter/profile.yaml.
+# Source: "contract 1.jpg" (rates from 2027 if he does not switch) and "contract 2.jpg" (current
+# rates), Essent "Groene Stroom – Variabel – Flexibele looptijd", single tariff (enkeltarief).
+# The model works excl. VAT and excl. energy tax: kale = incl. VAT ÷ 1.21; the 10% "Korting
+# Thuisvoordeel" is applied to the variable and fixed delivery costs (assumption: Essent gives
+# it on delivery costs).
+label: Peter
+slug: peter2
+p1_file: peter/P1e-2025-12-01-2026-11-24 1.csv
+contract:
+  supplier: Huidig contract
+  product: Essent variabel
+  type: fixed                      # stated tariffs, not day-ahead prices
+  duration_months: 12
+  # current rates (2026, saldering)
+  price_single: 0.11774            # 0.15829 incl. VAT ÷ 1.21 × 0.9
+  price_t1: 0.11774
+  price_t2: 0.11774
+  fixed_eur_year: 93.64            # € 0.34490/day incl. VAT ÷ 1.21 × 0.9
+  feed_in: 0.12397                 # surplus above use € 0.15/kWh (no VAT) – the model adds VAT under saldering
+  feed_in_cost_tiers: "0-inf:362.64"   # € 36.57/month incl. VAT for his band (3,251–3,500 kWh export)
+  # rates from 1 January 2027 if he does not switch
+  post2027_feed_in: 0.1133         # € 0.11330/kWh, no VAT
+  post2027_feed_in_cost_kwh: 0.02576   # € 0.03117/kWh incl. VAT
+  post2027_feed_in_cost_tiers: "0-inf:0"
+  post2027:
+    price_single: 0.20258          # 0.27236 incl. VAT ÷ 1.21 × 0.9
+    price_t1: 0.20258
+    price_t2: 0.20258
+    fixed_eur_year: 98.06          # € 0.36121/day incl. VAT ÷ 1.21 × 0.9
+config:
+  # Simplified Dutch page: only the Marstek Venus E 3.0 sizes, with the battery's standard
+  # control (self-consumption from its own app) on every contract, plus smart control on hourly
+  # prices (forecast) as an extra option on the dynamic contract.
+  battery_set: [marstek_v3_5, marstek_v3_10, marstek_v3_15]
+  battery_defaults: {extra_install_eur: 1350, extra_install_label: de meterkast}
+  strategies: {enabled: [self_consumption, forecast]}   # forecast = smart control, dynamic contracts only
+  skip_steps: [kiln, solar, extension]
+  connection: {default: 1x35}      # single phase: the meter only reports L1 (capacity tariff band t/m 1x80A)
+  solar: {install_date: null, price_eur: null, kwp: null}
+report:
+  language: nl
+  simple: true
+  notes:                           # household-specific sentences on the Dutch page (battery_calc/report_nl.py)
+    contract_kind: variabel, enkeltarief
+    why_dearer_short: de saldering stopt en het tarief stijgt.
+    why_dearer: >-
+      Waarom duurder: de saldering stopt (teruggeleverde stroom wordt niet meer weggestreept tegen afname)
+      en de leveringsprijs stijgt van € 0,15829 naar € 0,27236 per kWh (incl. btw).
+    contract_source: >-
+      Uw huidige contract (Essent variabel) is overgenomen van de foto's: nu € 0,26914/kWh, vanaf 2027
+      € 0,38321/kWh (incl. energiebelasting), terugleververgoeding vanaf 2027 € 0,1133/kWh en
+      terugleverkosten € 0,03117/kWh. De 10% Thuisvoordeel is toegepast op de leveringskosten.
+    stored_kwh: >-
+      Op uw huidige contract is elke opgeslagen kWh veel waard: zonder batterij krijgt u er € 0,11 voor
+      terug, met batterij bespaart u € 0,38 aan afname.
+    battery_title: Batterijen (Marstek Venus E 3.0)
+    battery_prefix: "Marstek Venus E 3.0 "
+    battery_bullets:
+      - De Marstek Venus E 3.0 is een stekkerbatterij van 5,12 kWh; 10,24 en 15,36 kWh zijn sets van 2 en 3 stuks.
+      - Prijzen van vandaag, inclusief Black Friday-aanbiedingen (afhalen, zonder P1-meter).
+    battery_details:
+      - Bruikbare capaciteit 90% van de opgegeven capaciteit; rendement en sluimerverbruik zijn aannames, de fabrikant noemt ze niet.
+      - Op een 1-fase aansluiting werkt de batterij op één fase; het laad- en ontlaadvermogen (2,5 kW per stuk) past ruim binnen uw 35 A.

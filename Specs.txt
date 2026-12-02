@@ -716,3 +716,12 @@ The CLI has the same options: `--batteries`, `--battery`, `--kiln-hours`, `--kil
     battery_title/prefix/bullets/details, current_role). Usage per year is normalised when the
     meter data covers more or less than 12 months.
   - The main page links to both simplified pages.
+
+11.28 Peter2: Peter's page with a €1,350 fuse box (meterkast) investment (/peter2/)
+  - peter2/profile.yaml = peter/profile.yaml + battery_defaults.extra_install_eur 1350
+    (label "de meterkast"). Built by the profile loop; not linked from the main page.
+  - extra_install_eur is added to every battery price (payback, NPV, yearly cost) but not to
+    the wear cost per kWh: it is paid once, not used up per cycle (Battery.install_eur).
+  - Dutch pages: payback that is never reached reads "nooit" / "niet terugverdiend binnen de
+    levensduur". The advice ranks options on yearly cost + battery price ÷ life (depreciation),
+    only counts batteries that pay back, and always names the cheapest option without a battery.
