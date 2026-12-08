@@ -145,6 +145,10 @@ analysis:
     Recent: [2023, 2026]
   purchase_date: '2026-10-02'
   discount_rate: 0.03
+  # Electricity prices (and so every saving) rise this much a year after price_base_year
+  # (today's tariffs and the 2023–2025 day-ahead prices are taken as the base_year level).
+  price_inflation: 0.02
+  price_base_year: 2026
   horizon_years: 20
   payback_top_dynamic_contracts: 1   # battery runs on the cheapest N dynamic contracts (they differ only in markup)
   # Best-value battery per capacity class (nominal kWh). Classes meet halfway
@@ -164,6 +168,10 @@ battery_defaults:
   residual_value: 0.0
   cycles_per_year: 250
   de_travel_cost_eur: 50.0
+  # One-off installation cost added to every battery's price (e.g. a fuse box upgrade), with
+  # its Dutch label for the simplified page. 0 = none.
+  extra_install_eur: 0
+  extra_install_label: ""
   # true = also consider German prices (0% VAT + travel): every calculation and
   # chart uses the cheaper of today's NL and DE price ("Cheapest NL/DE").
   use_german_prices: true

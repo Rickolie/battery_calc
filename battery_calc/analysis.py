@@ -568,6 +568,12 @@ class Analysis:
         sec = Section("batteries", "5. Battery options")
         src = self.inp.batteries_csv or self.path("batteries_file")
         bats = load_batteries(src, self.cfg.get("battery_defaults", {})) if src else []
+        # A one-off installation cost that comes with any battery (e.g. a fuse box upgrade):
+        # added to every price, so payback, NPV and yearly cost all include it.
+        extra = float(self.cfg.get("battery_defaults", {}).get("extra_install_eur") or 0.0)
+        for b in bats:
+            b.extra_hardware += extra
+            b.install_eur += extra
         bset = self.opts.battery_set if self.opts.battery_set is not None else self.cfg.get("battery_set", "all")
         if isinstance(bset, str) and bset != "all":
             bset = [x.strip() for x in bset.split(",") if x.strip()]
@@ -1201,7 +1207,11 @@ class Analysis:
                "- Dynamic contracts: the payback min–max is the spread over the price years; partial years are "
                "left out.",
                f"- Purchase date {self.cfg['analysis']['purchase_date']}; net present value at "
-               f"{float(self.cfg['analysis'].get('discount_rate', 0.03)):.0%} a year."]
+               f"{float(self.cfg['analysis'].get('discount_rate', 0.03)):.0%} a year; electricity prices (so the "
+               f"savings) rise {float(self.cfg['analysis'].get('price_inflation', 0) or 0):.0%} a year after "
+               f"{self.cfg['analysis'].get('price_base_year', 2026)}.",
+               "- `payback_if_kept_years`: when a battery does not pay back within its life, the payback time if it "
+               "kept running at its end-of-life capacity (up to 50 years)."]
         if self.prices is None:
             md.append("**No price history loaded:** only fixed-contract combinations were simulated.")
         if not lp_available():
@@ -1454,6 +1464,7 @@ class Analysis:
                          "price_eur": r["price_eur"], "bought_in": r.get("bought_in", "NL"),
                          "saving_eur_year_2027": r["_saving27"], "payback_years": r["payback_years"],
                          "npv_eur": r["npv_eur"],
+                         "payback_if_kept_years": r.get("payback_if_kept_years", np.nan),
                          "yearly_cost_with_battery_2027": (base - r["_saving27"]) if base is not None else np.nan,
                          "_bid": r["_bid"], "_cid": r["_cid"]})
         df = pd.DataFrame(rows)
@@ -1626,9 +1637,10 @@ class Analysis:
                 capf = 1.0 - (1.0 - b.eol_capacity) * min(efc * (t + frac / 2) / (b.cycle_life or 1e12), 1.0)
                 row = {"strategy": strat, "year": year, "rules": self.regimes[scn]["label"],
                        "full_year": frac > 0.999}
+                infl = inflation(self.cfg, year)
                 for k, _ in self.EARN_KEYS:
-                    row[k] = parts[k] * frac * capf
-                row["net_saving"] = sum(parts[k] for k, _ in self.EARN_KEYS) * frac * capf
+                    row[k] = parts[k] * frac * capf * infl
+                row["net_saving"] = sum(parts[k] for k, _ in self.EARN_KEYS) * frac * capf * infl
                 rows.append(row)
                 t += frac
                 year += 1
@@ -1921,7 +1933,7 @@ class Analysis:
             if isinstance(key, tuple):
                 rules = f"saldering ({year} energy tax)"
             age = max(0.0, (pd.Timestamp(year=year, month=7, day=1) - install).days / 365.0)
-            s = full * share * (1 - deg) ** age
+            s = full * share * (1 - deg) ** age * inflation(self.cfg, year)
             cum += s
             # the alternative: the cheapest fixed offer instead of dynamic from 2027
             if isinstance(key, tuple) or fx_alt is None:
@@ -1930,7 +1942,7 @@ class Analysis:
                 k2 = ("fx", key)
                 if k2 not in cache:
                     cache[k2] = saving_for(year, after=fx_alt)
-                s_fx = cache[k2][2] * share * (1 - deg) ** age
+                s_fx = cache[k2][2] * share * (1 - deg) ** age * inflation(self.cfg, year)
             cum_fx += s_fx
             rows.append({"year": year, "contract": label, "rules": rules, "share_of_year": share,
                          "production_kwh": prod.sum() * share * (1 - deg) ** age,
@@ -2225,7 +2237,7 @@ class Analysis:
             while t < life - 1e-9:
                 frac = min(first if t == 0 else 1.0, life - t)
                 scn = regime_for_year(self.cfg, year)
-                g = sav.get(scn, sav.get("nosal_min50", 0.0)) * frac * (1 - deg) ** t
+                g = sav.get(scn, sav.get("nosal_min50", 0.0)) * frac * (1 - deg) ** t * inflation(self.cfg, year)
                 if pay is None and cum + g >= 0 > cum and g > 0:
                     pay = t + frac * (-cum) / g
                 cum += g
@@ -2560,6 +2572,7 @@ class Analysis:
                                    "price_eur": price,
                                    "eur_per_kwh_usable": round(price / b.usable_kwh) if b.usable_kwh else None,
                                    "payback_years": pb["payback_years"],
+                                   "payback_if_kept_years": pb["payback_ext"],
                                    "payback_min": min(per_year) if per_year else pb["payback_years"],
                                    "payback_max": max(per_year) if per_year else pb["payback_years"],
                                    "npv_eur": pb["npv"], "lifetime_net_saving_eur": pb["lifetime_net"],
@@ -2636,9 +2649,19 @@ class Analysis:
         return pd.DataFrame(rows) if rows else None
 
 
+def inflation(cfg: dict, year: float) -> float:
+    """Price level of `year` relative to today's prices: electricity prices (and so every
+    saving) rise by analysis.price_inflation a year from analysis.price_base_year on."""
+    a = cfg.get("analysis", {})
+    i = float(a.get("price_inflation", 0.0) or 0.0)
+    return (1 + i) ** max(0.0, year - float(a.get("price_base_year", 2026)))
+
+
 def payback(price: float, savings_by_scn: dict, efc_per_year: float, delivered_kwh_year: float,
             b: Battery, cfg: dict) -> dict:
-    """Year-by-year savings path from the purchase date (section 8)."""
+    """Year-by-year savings path from the purchase date (section 8). Savings rise with
+    price inflation. When the battery does not pay back within its life, `payback_ext`
+    is the payback time if it were kept running (at end-of-life capacity), up to 50 years."""
     a = cfg["analysis"]
     r = float(a.get("discount_rate", 0.03))
     horizon = int(a.get("horizon_years", 20))
@@ -2669,7 +2692,7 @@ def payback(price: float, savings_by_scn: dict, efc_per_year: float, delivered_k
             s = savings_by_scn.get("nosal_min50", 0.0)
         mid_efc = efc_per_year * (t + frac / 2)
         capf = 1.0 - (1.0 - b.eol_capacity) * min(mid_efc / life, 1.0)
-        gain = s * capf * frac
+        gain = s * capf * frac * inflation(cfg, year)
         if pay == math.inf and cum + gain >= price and gain > 0:
             pay = t + frac * (price - cum) / gain
         cum += gain
@@ -2677,5 +2700,19 @@ def payback(price: float, savings_by_scn: dict, efc_per_year: float, delivered_k
         t += frac
         year += 1
         path.append((t, cum - price))
-    return {"payback_years": pay, "npv": npv - price, "lifetime_net": cum - price, "path": path,
+    pay_ext, c2, t2, y2 = pay, cum, t, year
+    while pay_ext == math.inf and t2 < 50:       # kept running after its life, at end-of-life capacity
+        scn = regime_for_year(cfg, y2)
+        s = savings_by_scn.get(scn)
+        if s is None or (isinstance(s, float) and np.isnan(s)):
+            s = savings_by_scn.get("nosal_min50", 0.0)
+        gain = s * b.eol_capacity * inflation(cfg, y2)
+        if gain <= 0:
+            break
+        if c2 + gain >= price:
+            pay_ext = t2 + (price - c2) / gain
+        c2 += gain
+        t2 += 1.0
+        y2 += 1
+    return {"payback_years": pay, "payback_ext": pay_ext, "npv": npv - price, "lifetime_net": cum - price, "path": path,
             "eol_year": f"{start.year + (start.dayofyear / 365.0) + life_years:.1f}", "limit": limit}

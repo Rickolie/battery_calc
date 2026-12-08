@@ -554,3 +554,24 @@ def test_blackfriday_scrape_records_deal_and_reference(tmp_path, monkeypatch):
     assert r.price_nl_incl_vat == 900
     scrape.scrape_battery_prices(cfg, today=dt.date(2027, 11, 1))           # next season starts clean
     assert pd.isna(pd.read_csv(csv).iloc[0].price_blackfriday_nl_incl_vat)
+
+
+def test_payback_with_inflation_and_beyond_life():
+    """2% price inflation shortens payback; a battery that does not pay back within its life
+    still gets the time it would take if kept running ('nooit (13 jaar)' on the Dutch page)."""
+    import copy
+    from battery_calc.analysis import payback
+    from battery_calc.report_nl import jr
+    b = Battery(id="t", brand="T", model="t", usable_kwh=5.0, warranty_years=10, cycle_life=6000, eol_capacity=0.7)
+    cfg = copy.deepcopy(CFG)
+    cfg["analysis"]["price_inflation"] = 0.0
+    sav = {"saldering": 200.0, "nosal_min50": 200.0, "nosal_2030": 200.0}
+    flat = payback(1500, sav, 250, 1000, b, cfg)
+    cfg["analysis"]["price_inflation"] = 0.02
+    infl = payback(1500, sav, 250, 1000, b, cfg)
+    assert infl["payback_years"] < flat["payback_years"] and infl["npv"] > flat["npv"]
+    late = payback(2400, sav, 250, 1000, b, cfg)
+    assert math.isinf(late["payback_years"]) and 10 < late["payback_ext"] < 20
+    row = {"payback_years": late["payback_years"], "payback_if_kept_years": late["payback_ext"]}
+    assert jr(row).startswith("nooit (") and jr(row).endswith(" jaar)")
+    assert jr({"payback_years": math.inf, "payback_if_kept_years": math.inf}) == "nooit (> 50 jaar)"
